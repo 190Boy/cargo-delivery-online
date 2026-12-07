@@ -1,0 +1,14 @@
+{
+  "name": "cargo-delivery-online",
+  "version": "1.0.0",
+  "description": "貨到為止：2–4 人合作送貨網頁遊戲（荒島墜機・工具試驗場）",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/sim.test.js && node test/server.test.js",
+    "test:ui": "node test/ui.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}
