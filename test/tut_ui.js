@@ -1,4 +1,4 @@
-// NODE_PATH=<playwright> node test/tut_ui.js — 瀏覽器跑完整教學、提示框不蓋住目標，截圖 /workspace/cargo_v2_tut_*.png 與 cargo_v2_cart.png
+// NODE_PATH=<playwright> node test/tut_ui.js — 瀏覽器跑完整教學、提示框貼在目標旁且不蓋住目標／按鍵提示，截圖 /workspace/cargo_v3_tut_*.png
 const { chromium } = require('playwright');
 process.env.PORT = String(4900 + Math.floor(Math.random() * 90));
 const { server } = require('../server.js');
@@ -18,11 +18,13 @@ function overlaps(a, b, pad) {
 async function checkLayout(pg, tag) {
   const L = await ev(pg, () => { if (__cg.placeTut) __cg.placeTut(); return __cg.tutLayout && __cg.tutLayout(); });
   if (!L) { ok(false, tag + '：沒有 tutLayout'); return L; }
-  const { callout, target, names, popup } = L;
+  const { callout, target, names, popup, chips, onScreen, dist, dock } = L;
   if (target && callout) ok(!overlaps(callout, target, 2), tag + '：提示框蓋到目標 ' + JSON.stringify({ callout, target }));
   else ok(!!callout, tag + '：沒有提示框');
   if (callout && names) names.forEach(n => ok(!overlaps(callout, n, 1), tag + '：提示框蓋到名牌 ' + (n.text || n.kind)));
   if (callout && popup) ok(!overlaps(callout, popup, 2), tag + '：提示框蓋到彈窗');
+  if (callout && chips) chips.forEach(c => ok(!overlaps(callout, c, 1), tag + '：提示框蓋到按鍵提示 ' + (c.text || '')));
+  if (callout && target && onScreen) ok(dist != null && dist <= 260, tag + '：提示框離目標太遠 dist=' + (dist != null ? dist.toFixed(1) : 'null') + (dock ? '（靠邊緣）' : ''));
   return L;
 }
 
@@ -38,7 +40,7 @@ async function playThrough(pg) {
 }
 
 async function visitSteps(pg, vp, takeShots) {
-  const wantShot = { move: 'cargo_v2_tut_move.png', cart1: 'cargo_v2_tut_cart.png', rain: 'cargo_v2_tut_rain.png', stretcher: 'cargo_v2_tut_ghost.png', belay: 'cargo_v2_tut_belay.png', settlement: 'cargo_v2_tut_result.png' };
+  const wantShot = { cart1: 'cargo_v3_tut_cart.png', stretcher: 'cargo_v3_tut_ghost.png' };
   const ids = await ev(pg, () => __cg.CGTut.STEPS.map(s => s.id));
   for (let i = 0; i < ids.length; i++) {
     await ev(pg, i => {
@@ -55,6 +57,17 @@ async function visitSteps(pg, vp, takeShots) {
       __cg.snapCam = true; __cg.pause = true;
     }, i);
     const id = ids[i];
+    if (id === 'stretcher') {
+      await ev(pg, () => {
+        const st = __cg.st, stick = st.items.find(i => i.kind === 'stick' && i.st === 'ground');
+        if (!stick) return;
+        const p = st.players[0];
+        p.hold = { k: 'item', id: stick.id }; stick.st = 'held';
+        p.x = 1485; p.y = 445; p.fx = 1; p.fy = 0;
+        if (st.players[1]) { st.players[1].x = 1360; st.players[1].y = 540; }
+        __cg.cam.x = 1480; __cg.cam.y = 450; __cg.snapCam = true;
+      });
+    }
     if (id === 'settlement') {
       await ev(pg, () => { if (!__cg.shownRes && __cg.st.result) { /* showResult is not global */ } });
       // force result overlay

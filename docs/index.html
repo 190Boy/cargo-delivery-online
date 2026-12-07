@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>貨到為止｜荒島墜機（試作 v2）</title>
+<title>貨到為止｜荒島墜機（試作 v3）</title>
 <style>
 :root { --bg:#0f1a14; --card:#17251c; --ink:#f3efe2; --mut:#a9b5a6; --acc:#f4b942; --rope:#d9a560; --tarp:#4dabf7; }
 * { box-sizing: border-box; }
@@ -33,11 +33,17 @@ table.res { width:100%; border-collapse:collapse; margin:8px 0 12px; font-size:1
 #lobby .pl { padding:6px 10px; background:#203227; border-radius:8px; margin:4px 0; }
 #srvLine { color:var(--mut); font-size:13px; min-height:18px; }
 
-#tut { position:fixed; z-index:8; width:260px; max-width:calc(100vw - 24px); background:rgba(16,26,20,.96); border:1px solid #3d5a45; border-radius:12px; padding:10px 12px 10px; box-shadow:0 10px 28px rgba(0,0,0,.45); pointer-events:auto; }
+#tut { position:fixed; z-index:8; width:260px; max-width:calc(100vw - 24px); background:rgba(16,26,20,.96); border:1px solid #3d5a45; border-radius:12px; padding:10px 12px 10px; box-shadow:0 10px 28px rgba(0,0,0,.45); pointer-events:auto; overflow:visible; }
 #tut .st { color:var(--acc); font-size:13px; margin-bottom:4px; font-weight:700; }
 #tut .tx { font-size:15px; line-height:1.55; }
 #tut .tx b { color:#ffe8a3; }
 #tut button { font-size:12px; padding:4px 10px; }
+#tut .ptr { position:absolute; width:10px; height:10px; background:rgba(16,26,20,.96); border:1px solid #3d5a45; transform:rotate(45deg); pointer-events:none; }
+#tut[data-side=left] .ptr { left:-6px; top:var(--ptr,50%); margin-top:-5px; border-right:0; border-top:0; }
+#tut[data-side=right] .ptr { right:-6px; top:var(--ptr,50%); margin-top:-5px; border-left:0; border-bottom:0; }
+#tut[data-side=top] .ptr { top:-6px; left:var(--ptr,50%); margin-left:-5px; border-right:0; border-bottom:0; }
+#tut[data-side=bottom] .ptr { bottom:-6px; left:var(--ptr,50%); margin-left:-5px; border-left:0; border-top:0; }
+#tut.dock .ptr, #tut[data-side=""] .ptr { display:none; }
 </style>
 </head>
 <body>
@@ -46,7 +52,7 @@ table.res { width:100%; border-collapse:collapse; margin:8px 0 12px; font-size:1
 <div id="tune" class="hide"></div>
 
 <div id="menu" class="ov"><div class="card">
-  <h1>貨到為止<small>荒島墜機・工具試驗場 v2</small></h1>
+  <h1>貨到為止<small>荒島墜機・工具試驗場 v3</small></h1>
   <p class="sub">飛機掉在荒島上。把機長和物資平安送到海邊的救援點。</p>
   <div class="row" id="modeRow"><button data-m="local2" class="on">👥 本機雙人</button><button data-m="local1">🧍 本機單人</button><button data-m="online">🌐 線上房間</button></div>
   <div class="row"><button id="tRope" class="on">🪢 帶繩子</button><button id="tTarp" class="on">🟦 帶防水布</button><button id="tSkip">⏭️ 跳過開場</button></div>
@@ -78,9 +84,9 @@ table.res { width:100%; border-collapse:collapse; margin:8px 0 12px; font-size:1
   <div class="row"><button class="big" id="bAgain">再跑一次</button><button id="bSwap">換成 <span id="swapTxt"></span> 再跑</button><button id="bBack">主選單</button></div>
 </div></div>
 
-<script src="sim.js?v=2"></script>
-<script src="bot.js?v=2"></script>
-<script src="tut.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="sim.js?v=3"></script>
+<script src="bot.js?v=3"></script>
+<script src="tut.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

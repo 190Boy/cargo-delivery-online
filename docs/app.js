@@ -314,9 +314,27 @@ function ropeLine(x0, y0, x1, y1, len, ratio) {
   cx.strokeStyle = col; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(x0, y0); cx.quadraticCurveTo((x0 + x1) / 2, (y0 + y1) / 2 + slack * 0.6, x1, y1); cx.stroke();
 }
 function chip(x, y, key, label, col) {
+  const m = chipMetrics(key, label); const x0 = x - m.w / 2; cx.fillStyle = 'rgba(12,18,14,.82)'; rr(x0, y - 11, m.w, 22, 7); cx.fill();
+  cx.fillStyle = col; rr(x0 + 2, y - 9, m.kw - 2, 18, 5); cx.fill(); text(key, x0 + m.kw / 2 + 1, y, 13, '#111', 'center', true); text(label, x0 + m.kw + m.lw / 2 - 2, y, 13, '#fff');
+}
+function chipMetrics(key, label) {
   cx.font = '700 13px "Noto Sans TC",sans-serif'; const kw = cx.measureText(key).width + 10; cx.font = '13px "Noto Sans TC",sans-serif'; const lw = cx.measureText(label).width + 10;
-  const w = kw + lw, x0 = x - w / 2; cx.fillStyle = 'rgba(12,18,14,.82)'; rr(x0, y - 11, w, 22, 7); cx.fill();
-  cx.fillStyle = col; rr(x0 + 2, y - 9, kw - 2, 18, 5); cx.fill(); text(key, x0 + kw / 2 + 1, y, 13, '#111', 'center', true); text(label, x0 + kw + lw / 2 - 2, y, 13, '#fff');
+  return { kw, lw, w: kw + lw, h: 22 };
+}
+function hintChips(st, pid) {
+  const p = st.players[pid]; if (!p || !p.active || p.fall > 0) return [];
+  const cxs = CG.contexts(st, pid), ks = KEYNAME[keyset(pid)], out = [];
+  if (cxs.e) out.push({ key: ks.E, label: cxs.e.holdK ? cxs.e.label + '／按住' + cxs.e.holdLabel : (cxs.e.hold ? '按住' + cxs.e.label : cxs.e.label), col: '#ffd43b', ring: cxs.e.x != null ? { x: cxs.e.x, y: cxs.e.y, r: 24 } : null });
+  const q = cxs.q, busy = p.hold && p.hold.k !== 'item';
+  const qUseful = q && (st.tutorial || ['belay', 'lash', 'untie', 'none'].includes(q.k) || (q.k === 'tether' && p.x > M.chasm[0] - 330 && p.x < M.chasm[0] + M.chasm[2] + 80) || (q.k === 'tow' && !busy));
+  if (qUseful) out.push({ key: ks.Q, label: '🪢 ' + q.label, col: '#e2b878', ring: q.x != null ? { x: q.x, y: q.y, r: 29 } : null });
+  const fUseful = cxs.f && (st.tutorial || (cxs.f.k === 'wrap' && p.x < 1250 || cxs.f.k === 'unwrap' && p.x > 1250 || cxs.f.on && p.x > 1250 || (p.x < 1250 && !cxs.f.on && (cxs.f.k === 'coverCart' ? st.cart.load.some(id => CG.cargoById(st, id).water) : cxs.f.k === 'coverStr' ? true : cxs.f.k === 'coverCargo' && CG.cargoById(st, cxs.f.id).water))));
+  if (fUseful) out.push({ key: ks.F, label: cxs.f.label, col: '#4dabf7', ring: cxs.f.x != null ? { x: cxs.f.x, y: cxs.f.y, r: 34 } : null });
+  if (cxs.sp && (cxs.sp.k !== 'radio' || st.phase === 'opening')) out.push({ key: ks.SP, label: cxs.sp.label + (cxs.sp.k === 'radio' ? ' ' + Math.round(p.batt) + '%' : ''), col: '#c0eb75', ring: null });
+  const near = viewers().some(o => o !== pid && st.players[o] && Math.hypot(st.players[o].x - p.x, st.players[o].y - p.y) < 150);
+  const other = near ? viewers().find(o => o !== pid) : null;
+  const off = other != null && p.x <= st.players[other].x ? -75 : near ? 75 : 0;
+  return out.map((c, i) => Object.assign(c, { x: p.x + off, y: p.y - 46 - i * 25 }));
 }
 function drawGhost(g, t) {
   const pul = g.ready ? 0.45 + 0.25 * Math.sin(t * 6) : 0.28; cx.globalAlpha = pul;
@@ -378,20 +396,12 @@ function drawWorld(st, dt) {
   for (const pg of st.pings) { const age = now - pg.t; if (age > 7) continue; for (const v of viewers()) { if (v !== pg.from && pg.heard.indexOf(v) < 0) continue; const col = COLORS[st.players[pg.from].ci % 4]; ring(pg.x, pg.y, 20 + (age % 1) * 30, col, null, 3); emoji('📻', pg.x, pg.y - 34, 20); } }
   // 提示：可互動的目標圈起來＋按鍵小標籤
   for (const pid of viewers()) {
-    const p = st.players[pid]; if (!p || !p.active || p.fall > 0) continue; const cxs = CG.contexts(st, pid), ks = KEYNAME[keyset(pid)];
+    const p = st.players[pid]; if (!p || !p.active || p.fall > 0) continue; const cxs = CG.contexts(st, pid);
     if (cxs.ghost) drawGhost(cxs.ghost, t);
-    const tg = [[cxs.e, '#ffd43b'], [cxs.q, '#e2b878'], [cxs.f, '#4dabf7']];
-    const chips = [];
-    if (cxs.e) chips.push([ks.E, cxs.e.holdK ? cxs.e.label + '／按住' + cxs.e.holdLabel : (cxs.e.hold ? '按住' + cxs.e.label : cxs.e.label), '#ffd43b']);
-    const q = cxs.q, busy = p.hold && p.hold.k !== 'item';
-    const qUseful = q && (st.tutorial || ['belay', 'lash', 'untie', 'none'].includes(q.k) || (q.k === 'tether' && p.x > M.chasm[0] - 330 && p.x < M.chasm[0] + M.chasm[2] + 80) || (q.k === 'tow' && !busy));
-    if (qUseful) chips.push([ks.Q, '🪢 ' + q.label, '#e2b878']);
-    const fUseful = cxs.f && (st.tutorial || (cxs.f.k === 'wrap' && p.x < 1250 || cxs.f.k === 'unwrap' && p.x > 1250 || cxs.f.on && p.x > 1250 || (p.x < 1250 && !cxs.f.on && (cxs.f.k === 'coverCart' ? st.cart.load.some(id => CG.cargoById(st, id).water) : cxs.f.k === 'coverStr' ? true : cxs.f.k === 'coverCargo' && CG.cargoById(st, cxs.f.id).water))));
-    if (fUseful) chips.push([ks.F, cxs.f.label, '#4dabf7']);
-    tg.forEach(([c, col], i) => { if (c && c.x != null && (i === 0 || (i === 1 && qUseful) || (i === 2 && fUseful))) ring(c.x, c.y, 24 + i * 5, col, [6, 5], 3); });
-    if (cxs.sp && (cxs.sp.k !== 'radio' || st.phase === 'opening')) chips.push([ks.SP, cxs.sp.label + (cxs.sp.k === 'radio' ? ' ' + Math.round(p.batt) + '%' : ''), '#c0eb75']);
-    const near = viewers().some(o => o !== pid && Math.hypot(st.players[o].x - p.x, st.players[o].y - p.y) < 150), off = near ? (p.x <= st.players[viewers().find(o => o !== pid)].x ? -75 : 75) : 0;
-    chips.forEach((c, i) => chip(p.x + off, p.y - 46 - i * 25, c[0], c[1], c[2]));
+    hintChips(st, pid).forEach(c => {
+      if (c.ring) ring(c.ring.x, c.ring.y, c.ring.r, c.col, [6, 5], 3);
+      chip(c.x, c.y, c.key, c.label, c.col);
+    });
     if (p.pend && p.pend.c.hold) { const k = Math.min(1, p.pend.t / p.pend.c.hold); cx.strokeStyle = '#ffd43b'; cx.lineWidth = 4; cx.beginPath(); cx.arc(p.x, p.y, 22, -1.57, -1.57 + k * 6.28); cx.stroke(); }
   }
   drawFx(st, t);
@@ -500,7 +510,7 @@ function buildTune() {
   h += '<div class="row"><button id="tCopy">📋 複製數值</button><button id="tReset">↺ 預設</button></div><textarea id="tOut" readonly placeholder="按「複製數值」後，這裡也會顯示，可以直接貼給我"></textarea>';
   $('#tune').innerHTML = h;
   $('#tune').querySelectorAll('.tr').forEach(row => { const k = row.dataset.k, inp = row.querySelector('input'); inp.oninput = () => { const v = +inp.value; setTune(k, v); row.querySelector('.v').textContent = fmt(v); row.classList.toggle('ch', v !== CG.T_DEFAULT[k]); }; });
-  $('#tCopy').onclick = () => { const T = curT(), diff = {}; for (const [k] of CG.TUNE) if (T[k] !== CG.T_DEFAULT[k]) diff[k] = T[k]; const txt = '貨到為止 v2 手感數值（改過的）：' + JSON.stringify(diff) + '\n全部：' + JSON.stringify(Object.fromEntries(CG.TUNE.map(([k]) => [k, T[k]]))); $('#tOut').value = txt; try { navigator.clipboard.writeText(txt).catch(() => { }); } catch (e) { } $('#tOut').select(); try { document.execCommand('copy'); } catch (e) { } $('#tCopy').textContent = '✅ 已複製'; setTimeout(() => { $('#tCopy').textContent = '📋 複製數值'; }, 1500); };
+  $('#tCopy').onclick = () => { const T = curT(), diff = {}; for (const [k] of CG.TUNE) if (T[k] !== CG.T_DEFAULT[k]) diff[k] = T[k]; const txt = '貨到為止 v3 手感數值（改過的）：' + JSON.stringify(diff) + '\n全部：' + JSON.stringify(Object.fromEntries(CG.TUNE.map(([k]) => [k, T[k]]))); $('#tOut').value = txt; try { navigator.clipboard.writeText(txt).catch(() => { }); } catch (e) { } $('#tOut').select(); try { document.execCommand('copy'); } catch (e) { } $('#tCopy').textContent = '✅ 已複製'; setTimeout(() => { $('#tCopy').textContent = '📋 複製數值'; }, 1500); };
   $('#tReset').onclick = () => { for (const [k] of CG.TUNE) setTune(k, CG.T_DEFAULT[k]); buildTune(); };
 }
 function fmt(v) { return Math.abs(v) < 1 && v !== 0 ? v.toFixed(3).replace(/0+$/, '') : String(Math.round(v * 100) / 100); }
@@ -508,9 +518,10 @@ function setTune(k, v) { G.T[k] = v; if (G.st && G.local) G.st.T[k] = v; if (!G.
 function toggleTune() { const el = $('#tune'); if (el.classList.contains('hide')) { buildTune(); el.classList.remove('hide'); } else el.classList.add('hide'); }
 buildTune();
 
-/* ---------- 新手教學提示框（貼在目標旁邊，不蓋住目標／名牌／彈窗） ---------- */
+/* ---------- 新手教學提示框（貼在目標旁邊，帶小箭頭；目標在畫面外才靠邊緣） ---------- */
 function tutRect(l, t, r, b) { return { l, t, r, b, w: r - l, h: b - t }; }
-function tutHit(a, b, pad) { if (!a || !b) return false; const p = pad || 0; return a.l < b.r + p && a.r > b.l - p && a.t < b.b + p && a.b > b.t - p; }
+function tutHit(a, b, pad) { if (!a || !b) return false; const p = pad == null ? 0 : pad; return a.l < b.r + p && a.r > b.l - p && a.t < b.b + p && a.b > b.t - p; }
+function tutCenters(a, b) { return Math.hypot((a.l + a.r) / 2 - (b.l + b.r) / 2, (a.t + a.b) / 2 - (b.t + b.b) / 2); }
 function tutWorldBox(x, y, w, h) {
   const [x0, y0] = toScreen(x - w / 2, y - h / 2), [x1, y1] = toScreen(x + w / 2, y + h / 2);
   return tutRect(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
@@ -524,7 +535,7 @@ function tutTargetRect() {
 function tutNameRects() {
   const out = [], st = G.st; if (!st) return out;
   st.players.forEach(p => {
-    if (!p.active) return;
+    if (!p.active || p.fall > 0) return;
     const label = p.name, [sx, sy] = toScreen(p.x, p.y - 26);
     cx.font = '700 12px "Noto Sans TC",sans-serif';
     const w = cx.measureText(label).width + 10;
@@ -539,6 +550,11 @@ function tutNameRects() {
   }
   return out;
 }
+function tutPlayerRects() {
+  const st = G.st, out = []; if (!st) return out;
+  st.players.forEach(p => { if (p.active && p.fall <= 0) out.push(Object.assign(tutWorldBox(p.x, p.y, 32, 32), { kind: 'body', id: p.id })); });
+  return out;
+}
 function tutHudRects() {
   const out = [];
   [['#hudBtns', 0], ['#tune', 0], ['#result .card', 0]].forEach(([sel]) => {
@@ -546,89 +562,149 @@ function tutHudRects() {
     const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden') return;
     const b = e.getBoundingClientRect(); if (b.width > 2 && b.height > 2) out.push(tutRect(b.left, b.top, b.right, b.bottom));
   });
-  // 左上 HUD（時間＋貨物晶片）畫在 canvas 上
   out.push(tutRect(8, 8, 10 + 5 * 74, 94));
-  out.push(tutRect(VW / 2 - 290, VH - 56, VW / 2 + 290, VH - 4)); // 小地圖
+  out.push(tutRect(VW / 2 - 290, VH - 56, VW / 2 + 290, VH - 4));
   return out;
 }
 function tutChipRects() {
   const out = [], st = G.st; if (!st) return out;
   for (const pid of viewers()) {
-    const p = st.players[pid]; if (!p) continue;
-    const [sx, sy] = toScreen(p.x, p.y - 46);
-    out.push(tutRect(sx - 70, sy - 40, sx + 70, sy + 16));
+    hintChips(st, pid).forEach(c => {
+      const m = chipMetrics(c.key, c.label);
+      const [x0, y0] = toScreen(c.x - m.w / 2, c.y - 11), [x1, y1] = toScreen(c.x + m.w / 2, c.y + 11);
+      out.push(Object.assign(tutRect(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)), { kind: 'chip', text: c.key + ' ' + c.label }));
+    });
   }
   return out;
+}
+function tutPopupRect() {
+  const e = document.querySelector('#result:not(.hide) .card'); if (!e) return null;
+  const r = e.getBoundingClientRect(); return tutRect(r.left, r.top, r.right, r.bottom);
+}
+function tutTargetOnScreen(tg, canvas) {
+  if (!tg) return false;
+  const l = Math.max(tg.l, canvas.l), t = Math.max(tg.t, canvas.t), r = Math.min(tg.r, canvas.r), b = Math.min(tg.b, canvas.b);
+  return r - l > 20 && b - t > 20;
 }
 function renderTut() {
   const b = $('#tut'), st = G.st; if (!b || !st || !st.tutorial || typeof CGTut === 'undefined') return;
   const s = CGTut.cur(st); if (!s) { b.classList.add('hide'); return; }
   b.classList.remove('hide');
   const n = CGTut.STEPS.length;
-  b.innerHTML = '<div class="st">🎓 新手教學　' + (st.tut.i + 1) + ' / ' + n + '　' + (s.title || '') + '</div><div class="tx">' + s.t + '</div><div class="row" style="margin:8px 0 0">' + (s.last ? '<button class="big" id="tutHome">🏠 回主選單</button>' : '<button id="tutSkip">跳過教學</button>') + '</div>';
+  b.innerHTML = '<i class="ptr" aria-hidden="true"></i><div class="st">🎓 新手教學　' + (st.tut.i + 1) + ' / ' + n + '　' + (s.title || '') + '</div><div class="tx">' + s.t + '</div><div class="row" style="margin:8px 0 0">' + (s.last ? '<button class="big" id="tutHome">🏠 回主選單</button>' : '<button id="tutSkip">跳過教學</button>') + '</div>';
   b.querySelector('#tutSkip') && (b.querySelector('#tutSkip').onclick = () => { toMenu(); });
   b.querySelector('#tutHome') && (b.querySelector('#tutHome').onclick = () => { toMenu(); });
 }
 function placeTut() {
   const b = $('#tut'); if (!b || !G.st || !G.st.tutorial) return;
+  useM(G.st); if (CG.useMap) CG.useMap(G.st);
   if (b.dataset.i !== String(G.st.tut.i)) { renderTut(); b.dataset.i = String(G.st.tut.i); G.tutSide = null; }
-  const cw = Math.max(200, b.offsetWidth || 260), ch = Math.max(64, b.offsetHeight || 96), gap = 16;
-  const canvas = tutRect(8, 8, VW - 8, VH - 8);
-  const tg = tutTargetRect(), names = tutNameRects(), huds = tutHudRects(), chips = tutChipRects();
-  const result = document.querySelector('#result:not(.hide) .card');
-  const pop = result ? (() => { const r = result.getBoundingClientRect(); return tutRect(r.left, r.top, r.right, r.bottom); })() : null;
-  const safe = tutRect(canvas.l, canvas.t, canvas.r, canvas.b);
-  huds.concat(pop ? [pop] : []).forEach(h => {
-    if (!h) return;
-    if (h.b < VH * 0.4) safe.t = Math.max(safe.t, h.b + 8);
-    if (h.t > VH * 0.55) safe.b = Math.min(safe.b, h.t - 8);
-  });
-  if (safe.b - safe.t < ch + 8) { safe.t = canvas.t; safe.b = canvas.b; }
+  const cw = Math.max(200, b.offsetWidth || 260), ch = Math.max(64, b.offsetHeight || 96);
+  const CLEAR = 8, GAP = 16, NEAR = 260;
+  const canvas = tutRect(CLEAR, CLEAR, VW - CLEAR, VH - CLEAR);
+  const tg = tutTargetRect(), names = tutNameRects(), players = tutPlayerRects();
+  const huds = tutHudRects(), chips = tutChipRects(), pop = tutPopupRect();
+  const on = tutTargetOnScreen(tg, canvas);
+  const obstacles = names.concat(chips, players, huds, pop ? [pop] : []);
   const blocked = (placed) => {
-    if (tg && tutHit(placed, tg, 6)) return true;
-    if (pop && tutHit(placed, pop, 6)) return true;
-    if (names.some(n => tutHit(placed, n, 2))) return true;
-    if (chips.some(n => tutHit(placed, n, 2))) return true;
-    if (huds.some(n => tutHit(placed, n, 2))) return true;
+    if (placed.l < canvas.l - 0.5 || placed.t < canvas.t - 0.5 || placed.r > canvas.r + 0.5 || placed.b > canvas.b + 0.5) return true;
+    if (tg && on && tutHit(placed, tg, CLEAR)) return true;
+    if (pop && tutHit(placed, pop, CLEAR)) return true;
+    if (chips.some(n => tutHit(placed, n, CLEAR))) return true;
+    if (names.some(n => tutHit(placed, n, CLEAR))) return true;
+    if (players.some(n => tutHit(placed, n, CLEAR))) return true;
+    if (huds.some(n => tutHit(placed, n, CLEAR))) return true;
     return false;
   };
-  const fit = (x0, y0, id) => {
-    const x = Math.max(safe.l, Math.min(safe.r - cw, x0)), y = Math.max(safe.t, Math.min(safe.b - ch, y0));
-    const placed = tutRect(x, y, x + cw, y + ch);
-    let sc = 100 - Math.abs(x - x0) - Math.abs(y - y0);
-    if (blocked(placed)) sc -= 800;
-    if (id === 'right') sc += 10;
-    if (G.tutSide && id === G.tutSide) sc += 50;
-    return { id, x, y, sc, placed };
+  // 目標＋貼在它上頭的名牌，當成一塊來選邊
+  let box = tg;
+  if (tg) {
+    box = tutRect(tg.l, tg.t, tg.r, tg.b);
+    names.filter(n => n.kind === 'target' || tutHit(n, tg, 12)).forEach(n => { box = tutRect(Math.min(box.l, n.l), Math.min(box.t, n.t), Math.max(box.r, n.r), Math.max(box.b, n.b)); });
+  }
+  const clampPos = (x0, y0) => {
+    const x = Math.max(canvas.l, Math.min(canvas.r - cw, x0));
+    const y = Math.max(canvas.t, Math.min(canvas.b - ch, y0));
+    return { x, y, placed: tutRect(x, y, x + cw, y + ch) };
+  };
+  const score = (x0, y0, id, tail) => {
+    const c = clampPos(x0, y0);
+    let sc = 200 - Math.abs(c.x - x0) - Math.abs(c.y - y0);
+    if (tg) {
+      const d = tutCenters(c.placed, tg);
+      sc += Math.max(0, 280 - d);
+      if (d > NEAR + 20) sc -= (d - NEAR) * 2;
+    }
+    if (blocked(c.placed)) sc -= 2000;
+    if (id === 'right') sc += 12;
+    if (G.tutSide && id === G.tutSide) sc += 80;
+    return { id, tail, x: c.x, y: c.y, sc, placed: c.placed };
   };
   const cands = [];
-  if (tg) {
-    const midY = (tg.t + tg.b) / 2, midX = (tg.l + tg.r) / 2;
-    cands.push(fit(tg.r + gap, midY - ch / 2, 'right'));
-    cands.push(fit(tg.l - gap - cw, midY - ch / 2, 'left'));
-    cands.push(fit(midX - cw / 2, tg.t - gap - ch, 'above'));
-    cands.push(fit(midX - cw / 2, tg.b + gap, 'below'));
+  if (on && box) {
+    const midY = (box.t + box.b) / 2, midX = (box.l + box.r) / 2;
+    const ys = [];
+    for (let y = midY - ch / 2 - 80; y <= midY - ch / 2 + 80; y += 14) ys.push(y);
+    ys.unshift(midY - ch / 2);
+    const xs = [];
+    for (let x = midX - cw / 2 - 80; x <= midX - cw / 2 + 80; x += 14) xs.push(x);
+    xs.unshift(midX - cw / 2);
+    [GAP, GAP + 12, GAP + 28, GAP + 48].forEach(g => {
+      ys.forEach(y => { cands.push(score(box.r + g, y, 'right', 'left')); cands.push(score(box.l - g - cw, y, 'left', 'right')); });
+      xs.forEach(x => { cands.push(score(x, box.t - g - ch, 'above', 'bottom')); cands.push(score(x, box.b + g, 'below', 'top')); });
+    });
   }
-  cands.push(fit(safe.l + 8, safe.t + 8, 'dock'));
-  cands.push(fit(safe.r - cw - 8, safe.t + 8, 'dock'));
-  cands.push(fit(safe.l + 8, safe.b - ch - 8, 'dock'));
-  cands.push(fit(safe.r - cw - 8, safe.b - ch - 8, 'dock'));
   cands.sort((a, b) => b.sc - a.sc);
-  let pick = cands.find(c => !blocked(c.placed)) || cands[0];
-  if (pick && (pick.id === 'right' || pick.id === 'left' || pick.id === 'above' || pick.id === 'below')) G.tutSide = pick.id;
-  b.style.left = Math.round(pick.x) + 'px'; b.style.top = Math.round(pick.y) + 'px';
-  b.dataset.side = pick.id || 'dock';
+  const goodSide = c => c && (c.id === 'right' || c.id === 'left' || c.id === 'above' || c.id === 'below') && !blocked(c.placed) && (!tg || tutCenters(c.placed, tg) <= NEAR);
+  let pick = cands.find(goodSide);
+  if (G.tutSide) {
+    const keep = cands.find(c => c.id === G.tutSide && goodSide(c));
+    if (keep && pick && (keep.id === pick.id || pick.sc - keep.sc < 70)) pick = keep;
+  }
+  // 目標在畫面外（或沒有世界目標，例如結算）：才靠邊緣停
+  if (!pick && (!on || !tg)) {
+    const docks = [];
+    const cxm = tg ? (tg.l + tg.r) / 2 : VW / 2, cym = tg ? (tg.t + tg.b) / 2 : VH / 2;
+    const edgeX = cxm < VW / 2 ? canvas.l + 4 : canvas.r - cw - 4;
+    const edgeY = Math.max(canvas.t + 4, Math.min(canvas.b - ch - 4, cym - ch / 2));
+    docks.push(score(edgeX, edgeY, 'dock', ''));
+    docks.push(score(canvas.l + 4, canvas.t + 4, 'dock', ''));
+    docks.push(score(canvas.r - cw - 4, canvas.t + 4, 'dock', ''));
+    docks.push(score(canvas.l + 4, canvas.b - ch - 4, 'dock', ''));
+    docks.push(score(canvas.r - cw - 4, canvas.b - ch - 4, 'dock', ''));
+    docks.sort((a, b) => b.sc - a.sc);
+    pick = docks.find(c => !blocked(c.placed)) || docks[0];
+  }
+  if (!pick && cands.length) pick = cands.find(c => !blocked(c.placed)) || cands[0];
+  if (!pick) pick = { x: canvas.l, y: canvas.t, id: 'dock', tail: '', placed: tutRect(canvas.l, canvas.t, canvas.l + cw, canvas.t + ch) };
+  const dock = !on || !tg || pick.id === 'dock' || !pick.tail;
+  if (!dock) G.tutSide = pick.id;
+  b.style.left = Math.round(pick.x) + 'px';
+  b.style.top = Math.round(pick.y) + 'px';
+  b.dataset.side = dock ? '' : (pick.tail || '');
+  b.classList.toggle('dock', dock);
+  if (!dock && tg) {
+    if (pick.tail === 'left' || pick.tail === 'right') {
+      const mid = (tg.t + tg.b) / 2 - pick.y;
+      b.style.setProperty('--ptr', Math.max(14, Math.min(ch - 14, mid)) + 'px');
+    } else {
+      const mid = (tg.l + tg.r) / 2 - pick.x;
+      b.style.setProperty('--ptr', Math.max(16, Math.min(cw - 16, mid)) + 'px');
+    }
+  }
 }
 function tutLayout() {
   placeTut();
   const b = $('#tut'), br = b && !b.classList.contains('hide') ? b.getBoundingClientRect() : null;
+  const callout = br ? tutRect(br.left, br.top, br.right, br.bottom) : null;
+  const target = tutTargetRect();
+  const canvas = tutRect(8, 8, VW - 8, VH - 8);
   return {
-    callout: br ? tutRect(br.left, br.top, br.right, br.bottom) : null,
-    target: tutTargetRect(),
-    names: tutNameRects(),
-    chips: tutChipRects(),
-    hud: tutHudRects(),
-    popup: (() => { const e = document.querySelector('#result:not(.hide) .card'); if (!e) return null; const r = e.getBoundingClientRect(); return tutRect(r.left, r.top, r.right, r.bottom); })()
+    callout, target, names: tutNameRects(), chips: tutChipRects(), players: tutPlayerRects(),
+    hud: tutHudRects(), popup: tutPopupRect(),
+    onScreen: tutTargetOnScreen(target, canvas),
+    dist: callout && target ? tutCenters(callout, target) : null,
+    side: b ? b.dataset.side : '', dock: !!(b && b.classList.contains('dock'))
   };
 }
 G.placeTut = placeTut; G.tutLayout = tutLayout; G.startTutorial = startTutorial; G.renderTut = renderTut;
