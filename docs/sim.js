@@ -23,10 +23,31 @@ const MAP = {
 };
 MAP.monSolids = MAP.solids.concat([[2750, 250, 400, 215], [2750, 535, 400, 215]]);
 
+// 新手教學用地圖：同一套規則，路線縮短，每種工具走一次
+const TUT_MAP = {
+  W: 2600, H: 800,
+  A: [60, 200, 220, 400],
+  B: [2280, 220, 260, 360],
+  rally: [160, 450],
+  rain: [[1180, 200, 240, 400]],
+  bumpy: [],
+  slope: [0, 0, 0, 0],
+  ledgeX: 1680, ledgeY0: 200, ledgeY1: 600,
+  chasm: [1880, 200, 260, 400], plank: [430, 530],
+  solids: [
+    [0, 0, 2600, 200], [0, 600, 1880, 200], [2140, 600, 460, 200],
+    [0, 200, 40, 400], [2560, 200, 40, 400]
+  ]
+};
+TUT_MAP.monSolids = TUT_MAP.solids.concat([[1880, 200, 260, 230], [1880, 530, 260, 70]]);
+let CUR = MAP;
+function useMap(st) { CUR = (st && st.map) || MAP; return CUR; }
+
 const T_DEFAULT = {
   walk: 105, accel: 1000,
   carryHands: 0.82, carryDuo: 0.72, oneEnd: 0.32, backWrap: 0.85, itemCarry: 0.95,
-  cartSpeed1: 62, cartSpeed2: 105, cartLoadPenalty: 0.035, cartFric: 40, slopeCart1: 0.15, slopeCart2: 0.12,
+  cartSpeed1: 62, cartSpeed2: 105, cartLoadPenalty: 0.035, cartFric: 80, slopeCart1: 0.10, slopeCart2: 0.08,
+  cartTurn: 10, cartInertia: 0.12, cartSlide: 1, cartCorner: 90,
   ropeLen: 70, ropeStiff: 40, ropeDamp: 3, ropeSnap: 1900, ropeJerk: 0.5, ropeUses: 6,
   tetherLen: 150, belayG: 220, belayBrake: 420, belayTensionK: 1.2, belayHeight: 130, hangG: 260,
   impactSafe: 90, dmgPerImp: 0.3, dropImp: 160, jumpImp: 210, ledgeImp: 260,
@@ -48,6 +69,8 @@ const TUNE = [
   ['slopeG', '斜坡下滑力', 0, 500, 10], ['swayAmp', '吊橋搖晃', 0, 200, 5],
   ['walk', '走路速度', 50, 220, 5], ['carryHands', '手拿速度×', 0.3, 1, 0.02], ['carryDuo', '兩人抬速度×', 0.3, 1, 0.02],
   ['cartSpeed1', '推車速度（1 人）', 10, 200, 2], ['cartSpeed2', '推車速度（2 人）', 10, 250, 2], ['cartLoadPenalty', '推車載重懲罰', 0, 0.1, 0.002],
+  ['cartTurn', '推車轉向速度', 2, 20, 0.5], ['cartInertia', '推車慣性', 0, 1, 0.02],
+  ['cartSlide', '推車碰撞滑開', 0, 1, 0.05], ['cartCorner', '推車轉角輔助', 0, 200, 5],
   ['stretcherSpeed', '擔架速度×', 0.3, 1.2, 0.02], ['stretcherDmg', '擔架傷害×', 0, 1, 0.05],
   ['rainDmg', '淋雨傷害/秒', 0, 30, 0.5], ['bagRain', '背包防水（淋雨×）', 0, 1, 0.05],
   ['monSpeed', '山豬速度', 0, 160, 2], ['monAggro', '山豬發現距離', 50, 600, 10], ['radioRange', '對講機範圍', 200, 3000, 50]
@@ -68,22 +91,24 @@ const inR = (r, x, y) => x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1]
 const inAny = (rs, x, y) => rs.some(r => inR(r, x, y));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
-function inChasm(x, y) { const c = MAP.chasm; return inR(c, x, y) && !(y >= MAP.plank[0] && y <= MAP.plank[1]); }
-function onPlank(x, y) { const c = MAP.chasm; return x >= c[0] && x <= c[0] + c[2] && y >= MAP.plank[0] && y <= MAP.plank[1]; }
-const inB = (x, y) => inR(MAP.B, x, y);
+function inChasm(x, y) { const c = CUR.chasm; return inR(c, x, y) && !(y >= CUR.plank[0] && y <= CUR.plank[1]); }
+function onPlank(x, y) { const c = CUR.chasm; return x >= c[0] && x <= c[0] + c[2] && y >= CUR.plank[0] && y <= CUR.plank[1]; }
+const inB = (x, y) => inR(CUR.B, x, y);
 
 function newGame(o) {
   o = o || {};
+  if (o.tutorial) { o.skipOpening = true; o.rope = true; o.tarp = true; if (!o.players || o.players.length < 2) o.players = [{ name: '你' }, { name: '幫手' }]; o.T = Object.assign({ monSpeed: 28, belayHeight: 70 }, o.T || {}); }
   const T = Object.assign({}, T_DEFAULT, o.T || {});
   const n = (o.players || [{ name: '玩家1' }]).length;
-  const st = { v: 1, t: 0, open: 0, phase: o.skipOpening ? 'play' : 'opening', seed: (o.seed || 12345) | 0, T, opts: { rope: o.rope !== false, tarp: o.tarp !== false, local: !!o.local },
+  const st = { v: 1, t: 0, open: 0, phase: o.skipOpening ? 'play' : 'opening', seed: (o.seed || 12345) | 0, T, opts: { rope: o.rope !== false, tarp: o.tarp !== false, local: !!o.local }, tutorial: !!o.tutorial, map: o.tutorial ? TUT_MAP : MAP,
     ropeUses: o.rope !== false ? T.ropeUses : 0, tarps: o.tarp !== false ? T.tarps : 0, whistles: T.whistles,
     players: [], cargo: [], items: [], ropes: [], cart: null, stretcher: null, mon: null, fx: [], pings: [], endT: 0, result: null, nid: 1, stats: { rainDmg: 0 } };
   // 開場：大家散落在殘骸附近（本機雙人散得近一點）
+  useMap(st);
   const far = !o.local && n > 1;
-  const spots = far ? [[110, 420], [640, 690], [560, 330], [130, 690]] : [[170, 440], [330, 560], [120, 600], [300, 330]];
+  const spots = o.tutorial ? [[140, 440], [140, 500], [160, 400], [180, 520]] : far ? [[110, 420], [640, 690], [560, 330], [130, 690]] : [[170, 440], [330, 560], [120, 600], [300, 330]];
   (o.players || [{ name: '玩家1' }]).forEach((q, i) => {
-    let [x, y] = o.skipOpening ? [150 + (i % 2) * 40, 450 + i * 40] : spots[i % 4];
+    let [x, y] = o.tutorial ? spots[i % 4] : o.skipOpening ? [150 + (i % 2) * 40, 450 + i * 40] : spots[i % 4];
     st.players.push({ id: i, name: q.name || ('玩家' + (i + 1)), ci: q.ci != null ? q.ci : i, x, y, vx: 0, vy: 0, fx: 1, fy: 0, hold: null, bag: [], back: null,
       stun: 0, fall: 0, anchor: null, inp: { mx: 0, my: 0, b: 0 }, prev: 0, pend: null, ok: false, batt: 100, active: true,
       st: { dmg: 0, ropes: 0, chased: 0, saves: 0, push: 0, falls: 0, pings: 0, whistle: 0 } });
@@ -133,20 +158,91 @@ function collideSolids(b, r, solids) {
 }
 // 斷崖：從高處往東越過崖邊 → 掉下去；從低處往西 → 擋住
 function ledgeCheck(b, px) {
-  const L = MAP.ledgeX; if (b.y > MAP.ledgeY1 || b.y < MAP.ledgeY0) return false;
+  const L = CUR.ledgeX; if (b.y > CUR.ledgeY1 || b.y < CUR.ledgeY0) return false;
   if (px < L && b.x >= L) return true;
   if (px >= L && b.x < L) { b.x = L; if (b.vx < 0) b.vx = 0; }
   return false;
 }
-function integrate(b, r, dt, solids) { const px = b.x; b.x += b.vx * dt; b.y += b.vy * dt; const imp = collideSolids(b, r, solids || MAP.solids); return { imp, fell: ledgeCheck(b, px) }; }
+function integrate(b, r, dt, solids) { const px = b.x; b.x += b.vx * dt; b.y += b.vy * dt; const imp = collideSolids(b, r, solids || CUR.solids); return { imp, fell: ledgeCheck(b, px) }; }
 function fric(b, mu, dt) { const s = Math.hypot(b.vx, b.vy); if (s < 1e-6) return; const ns = Math.max(0, s - mu * dt); b.vx *= ns / s; b.vy *= ns / s; }
-const onSlope = (x, y) => inR(MAP.slope, x, y);
+const onSlope = (x, y) => inR(CUR.slope, x, y);
+function angMove(ax, ay, tx, ty, rate, dt) {
+  const a = Math.atan2(ay, ax), b = Math.atan2(ty, tx); let d = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  const s = clamp(d, -rate * dt, rate * dt); return [Math.cos(a + s), Math.sin(a + s)];
+}
+const CART_HANDLE = 36;
+function placePushers(st) {
+  const cart = st.cart, pu = cart.pushers, P = st.players;
+  pu.forEach((i, k) => {
+    const p = P[i]; if (!p) return;
+    const off = pu.length > 1 ? (k ? 13 : -13) : 0;
+    p.x = cart.x - cart.hx * CART_HANDLE - cart.hy * off; p.y = cart.y - cart.hy * CART_HANDLE + cart.hx * off;
+    const bx = p.x, by = p.y; collideSolids(p, 14, CUR.solids);
+    if (p.x !== bx || p.y !== by) { const cx = p.x - bx, cy = p.y - by; if (cx * cart.hx + cy * cart.hy > 0) { cart.x += cx; cart.y += cy; collideSolids(cart, cart.r, CUR.solids); } }
+    if (inR(CUR.chasm, p.x, p.y)) p.y = clamp(p.y, CUR.plank[0] + 8, CUR.plank[1] - 8);
+    p.vx = cart.vx; p.vy = cart.vy; p.fx = cart.hx; p.fy = cart.hy;
+  });
+}
+function cartAssist(b, r, solids, T, dt) {
+  const amt = T.cartCorner || 0; if (amt <= 0) return;
+  const hx = b.hx, hy = b.hy, lx = -hy, ly = hx, look = r + 10;
+  let best = null, bestD = 1e9;
+  for (const s of solids) {
+    const x0 = s[0], y0 = s[1], x1 = s[0] + s[2], y1 = s[1] + s[3];
+    const ax = b.x + hx * look, ay = b.y + hy * look;
+    const cx = clamp(ax, x0, x1), cy = clamp(ay, y0, y1);
+    const d = Math.hypot(ax - cx, ay - cy); if (d >= r + 4) continue;
+    const scx = (x0 + x1) / 2 - b.x, scy = (y0 + y1) / 2 - b.y;
+    if (hx * scx + hy * scy <= 0) continue;
+    if (d < bestD) { bestD = d; best = { s, x0, y0, x1, y1, scx, scy }; }
+  }
+  if (!best) return;
+  let side = best.scx * lx + best.scy * ly;
+  if (Math.abs(side) < 8) {
+    let pick = 1, cost = 1e9;
+    [[best.x0, best.y0], [best.x1, best.y0], [best.x0, best.y1], [best.x1, best.y1]].forEach(([qx, qy]) => {
+      const lat = (qx - b.x) * lx + (qy - b.y) * ly, c = Math.abs(lat);
+      if (c < cost) { cost = c; pick = lat >= 0 ? 1 : -1; }
+    });
+    side = pick;
+  } else side = side > 0 ? -1 : 1;
+  b.x += lx * side * amt * dt; b.y += ly * side * amt * dt;
+  b.vx += lx * side * amt * 0.45; b.vy += ly * side * amt * 0.45;
+  const [nhx, nhy] = angMove(b.hx, b.hy, b.hx + lx * side, b.hy + ly * side, T.cartTurn * 1.4, dt);
+  b.hx = nhx; b.hy = nhy;
+}
+function collideCart(b, r, solids, T, dt) {
+  let imp = 0; const slide = T.cartSlide == null ? 1 : T.cartSlide;
+  for (const s of solids) {
+    const cx = clamp(b.x, s[0], s[0] + s[2]), cy = clamp(b.y, s[1], s[1] + s[3]);
+    let dx = b.x - cx, dy = b.y - cy, d = Math.hypot(dx, dy);
+    if (d >= r) continue;
+    if (d < 1e-6) {
+      const l = b.x - s[0], rr = s[0] + s[2] - b.x, t = b.y - s[1], bb = s[1] + s[3] - b.y, m = Math.min(l, rr, t, bb);
+      if (m === l) { dx = -1; dy = 0; d = l; } else if (m === rr) { dx = 1; dy = 0; d = rr; } else if (m === t) { dx = 0; dy = -1; d = t; } else { dx = 0; dy = 1; d = bb; }
+      b.x += dx * (r + d); b.y += dy * (r + d);
+    } else { dx /= d; dy /= d; b.x += dx * (r - d); b.y += dy * (r - d); }
+    const vn = b.vx * dx + b.vy * dy;
+    if (vn < 0) {
+      imp = Math.max(imp, -vn);
+      const txv = b.vx - vn * dx, tyv = b.vy - vn * dy;
+      b.vx = txv * slide; b.vy = tyv * slide;
+    }
+    const into = b.hx * dx + b.hy * dy;
+    if (into < -0.25) {
+      const tsign = (-dy * b.hx + dx * b.hy) >= 0 ? 1 : -1;
+      const [nhx, nhy] = angMove(b.hx, b.hy, -dy * tsign, dx * tsign, (T.cartTurn || 10) * 2, dt);
+      b.hx = nhx; b.hy = nhy;
+    }
+  }
+  return imp;
+}
 
 /* ---------- 位置：被拿著的東西跟著人 ---------- */
 function cargoPos(st, c) {
   const P = st.players;
   if (c.st === 'held') { const p = P[c.holders[0]]; c.x = p.x + p.fx * 16; c.y = p.y + p.fy * 16 - 4; c.vx = p.vx; c.vy = p.vy; }
-  else if (c.st === 'bag' || c.st === 'back') { const p = P[c.holders[0]]; c.x = p.x - p.fx * 8; c.y = p.y - 6; c.vx = p.vx; c.vy = p.vy; }
+  else if (c.st === 'bag' || c.st === 'back') { const p = P[c.holders[0]]; if (!p) { c.st = 'ground'; c.holders = []; return; } c.x = p.x - p.fx * 8; c.y = p.y - 6; c.vx = p.vx; c.vy = p.vy; }
   else if (c.st === 'cart') { const k = st.cart.load.indexOf(c.id); c.x = st.cart.x + (k % 2 ? 7 : -7); c.y = st.cart.y + (k < 2 ? -5 : 5); c.vx = st.cart.vx; c.vy = st.cart.vy; }
   else if (c.st === 'stretcher') { const s = st.stretcher, k = s.load.indexOf(c.id); c.x = s.x + (k ? 10 : -6); c.y = s.y - 2; c.vx = s.vx; c.vy = s.vy; }
 }
@@ -225,8 +321,8 @@ function ctxQ(st, p) {
   if (mine) return { k: 'untie', label: '解開繩子' };
   if (!st.opts.rope) return null;
   if (st.ropeUses <= 0) return { k: 'none', label: '沒繩子了' };
-  const cart = st.cart, L = MAP.ledgeX;
-  if (p.x > L - 80 && p.x < L && p.y < MAP.ledgeY1 && p.y > MAP.ledgeY0) {
+  const cart = st.cart, L = CUR.ledgeX;
+  if (p.x > L - 80 && p.x < L && p.y < CUR.ledgeY1 && p.y > CUR.ledgeY0) {
     const hc = heldCargo(st, p);
     if (hc) return { k: 'belay', tk: 'cargo', id: hc.id, label: '垂降下去', x: hc.x, y: hc.y };
     let best = null, bd = 95;
@@ -238,7 +334,7 @@ function ctxQ(st, p) {
   const dC = cart.alive ? Math.hypot(cart.x - p.x, cart.y - p.y) : 1e9;
   if (dC < 75 && cart.load.length && !cart.lashed) return { k: 'lash', label: '把貨綁在推車上', x: cart.x, y: cart.y };
   const mate = st.players.filter(q => q.id !== p.id && q.active && q.fall <= 0 && !myRope(st, q) && Math.hypot(q.x - p.x, q.y - p.y) < 110).sort((a, b) => dist(a, p) - dist(b, p))[0];
-  if (mate && p.x > 2420 && p.x < 3200) return { k: 'tether', id: mate.id, label: '跟隊友綁安全繩', x: mate.x, y: mate.y };
+  const ch = CUR.chasm; if (mate && p.x > ch[0] - 330 && p.x < ch[0] + ch[2] + 80) return { k: 'tether', id: mate.id, label: '跟隊友綁安全繩', x: mate.x, y: mate.y };
   let best = null, bd = 90;
   for (const c of st.cargo) { if (c.hang) continue; if (!(c.st === 'ground' || (c.st === 'held' && c.holders[0] === p.id) || (c.st === 'duo' && c.holders.indexOf(p.id) >= 0))) continue; if (st.ropes.some(r => r.tk === 'cargo' && r.id === c.id)) continue; const d = Math.hypot(c.x - p.x, c.y - p.y); if (d < bd) { bd = d; best = c; } }
   if (best) return { k: 'tow', tk: 'cargo', id: best.id, label: '拖著走', x: best.x, y: best.y };
@@ -268,7 +364,18 @@ function ctxSp(st, p) {
   if (st.phase === 'end') return null;
   return { k: 'radio', label: p.batt > 0 ? '對講機' : '沒電' };
 }
-function contexts(st, pid) { const p = st.players[pid]; if (!p || !p.active) return {}; return { e: ctxE(st, p), q: ctxQ(st, p), f: ctxF(st, p), sp: ctxSp(st, p), ghost: ghost(st, p) }; }
+function contexts(st, pid) {
+  const p = st.players[pid]; if (!p || !p.active) return {};
+  useMap(st);
+  const raw = { e: ctxE(st, p), q: ctxQ(st, p), f: ctxF(st, p), sp: ctxSp(st, p), ghost: ghost(st, p) };
+  if (!st.tut || !st.tut.gate) return raw;
+  const g = st.tut.gate, keep = (key, node) => {
+    if (g[key] == null || g[key] === false) return null;
+    if (g[key] === true) return node;
+    return node && g[key].indexOf(node.k) >= 0 ? node : null;
+  };
+  return { e: keep('e', raw.e), q: keep('q', raw.q), f: keep('f', raw.f), sp: keep('sp', raw.sp), ghost: g.ghost ? raw.ghost : null };
+}
 
 /* ---------- 執行動作 ---------- */
 function releaseHold(st, p, soft) {
@@ -303,7 +410,7 @@ function doE(st, p, c, isHold) {
   if (k === 'take') { const g = cargoById(st, c.id); g.st = 'held'; g.holders = [p.id]; p.hold = { k: 'cargo', id: g.id }; g.lastBy = p.id; dropRopesOn(st, 'cargo', g.id); return; }
   if (k === 'duo') { const g = cargoById(st, c.id); if (g.holders.length >= 2) return; g.st = 'duo'; g.holders.push(p.id); p.hold = { k: 'duo', id: g.id }; g.lastBy = p.id; dropRopesOn(st, 'cargo', g.id); return; }
   if (k === 'pick') { const it = st.items.find(i => i.id === c.id); if (!it || it.st !== 'ground') return; it.st = 'held'; p.hold = { k: 'item', id: it.id }; return; }
-  if (k === 'push') { if (cart.pushers.length >= 2) return; cart.pushers.push(p.id); p.hold = { k: 'cart' }; return; }
+  if (k === 'push') { if (cart.pushers.length >= 2) return; cart.pushers.push(p.id); p.hold = { k: 'cart' }; placePushers(st); return; }
   if (k === 'unloadCart') return unload(st, cart.load, cart, p);
   if (k === 'grabStr') { if (S.holders.length >= 2) return; S.holders.push(p.id); p.hold = { k: 'str' }; return; }
   if (k === 'unloadStr') return unload(st, S.load, S, p);
@@ -313,7 +420,7 @@ function doE(st, p, c, isHold) {
     const r = recipe(st, p); if (!r || r.k !== k) return;
     r.use.forEach(i => { i.st = 'used'; });
     if (p.hold && p.hold.k === 'item' && r.use.some(i => i.id === p.hold.id)) p.hold = null;
-    if (k === 'torch') { const t = { id: 'torch' + (st.nid++), kind: 'torch', x: p.x, y: p.y, st: 'held', lit: !inAny(MAP.rain, p.x, p.y), burn: 120 }; st.items.push(t); p.hold = { k: 'item', id: t.id }; fx(st, { k: 'info', x: p.x, y: p.y, text: t.lit ? '🔥' : '濕的點不著' }); }
+    if (k === 'torch') { const t = { id: 'torch' + (st.nid++), kind: 'torch', x: p.x, y: p.y, st: 'held', lit: !inAny(CUR.rain, p.x, p.y), burn: 120 }; st.items.push(t); p.hold = { k: 'item', id: t.id }; fx(st, { k: 'info', x: p.x, y: p.y, text: t.lit ? '🔥' : '濕的點不著' }); }
     else { if (r.tarp) st.tarps--; st.stretcher = { x: r.x, y: r.y, vx: 0, vy: 0, r: 20, load: [], holders: [], covered: !!r.tarp, ang: 0, tarpLocked: !!r.tarp }; fx(st, { k: 'info', x: r.x, y: r.y, text: '🛠️ 擔架' }); }
   }
 }
@@ -331,8 +438,8 @@ function doQ(st, p, c) {
     let g = null;
     if (c.tk === 'cargo') { g = cargoById(st, c.id); g.holders.forEach(i => { st.players[i].hold = null; }); g.holders = []; g.st = 'belay'; g.lastBy = p.id; dropRopesOn(st, 'cargo', g.id); }
     else { cart.pushers.forEach(i => { st.players[i].hold = null; }); cart.pushers = []; cart.belay = true; }
-    p.anchor = { x: MAP.ledgeX - 18, y: p.y }; p.x = p.anchor.x;
-    addRope(st, p, { mode: 'belay', tk: c.tk, id: c.id, h: 0, v: 0, y: clamp(p.y, MAP.ledgeY0 + 30, MAP.ledgeY1 - 30), was: false });
+    p.anchor = { x: CUR.ledgeX - 18, y: p.y }; p.x = p.anchor.x;
+    addRope(st, p, { mode: 'belay', tk: c.tk, id: c.id, h: 0, v: 0, y: clamp(p.y, CUR.ledgeY0 + 30, CUR.ledgeY1 - 30), was: false });
   }
 }
 function doF(st, p, c) {
@@ -360,7 +467,7 @@ function doSp(st, p, c) {
     if (best) { best.mode = 'gone'; best.vx = p.fx * 300; best.vy = p.fy * 300; fx(st, { k: 'info', x: best.x, y: best.y, text: '🐗💨' }); }
     // 槍聲會引來更多動物：附近睡著的醒來，叢林裡再冒出一隻
     for (const m of st.mons) if (m.mode === 'sleep' && Math.hypot(m.x - p.x, m.y - p.y) < 1400) { m.mode = 'chase'; m.tgt = p.id; }
-    const side = rng(st) < 0.5 ? 262 : 738, nx = clamp(p.x + (rng(st) < 0.5 ? -420 : 420), 100, MAP.W - 100);
+    const side = rng(st) < 0.5 ? 262 : 738, nx = clamp(p.x + (rng(st) < 0.5 ? -420 : 420), 100, CUR.W - 100);
     if (!inChasm(nx, side)) st.mons.push(newMon(st, nx, side, 'chase', p.id));
     return;
   }
@@ -437,6 +544,7 @@ function playerJump(st, p) {   // 從斷崖跳下（沒有繩子時的捷徑）
 
 function step(st, dt) {
   if (st.phase === 'end') return;
+  useMap(st);
   const T = st.T, P = st.players, cart = st.cart, S = st.stretcher;
   if (st.phase === 'opening') st.open += dt; else st.t += dt;
   // 1. 按鍵
@@ -467,7 +575,7 @@ function step(st, dt) {
     if (p.back) sp *= T.backWrap;
     sp *= 1 - 0.03 * p.bag.length;
     const tow = st.ropes.find(r => r.p === p.id && r.mode === 'tow'); if (tow) { const g = tow.tk === 'cart' ? 5 + cargoMass(st, cart.load) : cargoById(st, tow.id).mass; sp *= Math.max(0.3, 1 - g * (tow.tk === 'cart' ? 0.025 : 0.06)); }
-    if (inAny(MAP.bumpy, p.x, p.y)) sp *= 0.88;
+    if (inAny(CUR.bumpy, p.x, p.y)) sp *= 0.88;
     if (p.stun > 0) sp = 0;
     let tx = mx * sp, ty = my * sp;
     if (onSlope(p.x, p.y)) ty += carryLoad(st, p) ? 26 : 12;
@@ -475,17 +583,28 @@ function step(st, dt) {
     const ax = clamp(tx - p.vx, -T.accel * dt, T.accel * dt), ay = clamp(ty - p.vy, -T.accel * dt, T.accel * dt);
     if (p.stun > 0) { fric(p, 400, dt); } else { p.vx += ax; p.vy += ay; }
   }
-  // 3. 推車
+  // 3. 推車（街機手感：車頭跟著推的方向轉、人固定在把手後、碰到東西會滑開）
   if (cart.alive && !cart.belay) {
     const pu = cart.pushers.map(i => P[i]).filter(p => p && p.stun <= 0);
     if (pu.length) {
-      let dx = 0, dy = 0; pu.forEach(p => { dx += p.inp.mx; dy += p.inp.my; }); const m = Math.hypot(dx, dy);
+      let dx = 0, dy = 0, n = 0; pu.forEach(p => { const m = Math.hypot(p.inp.mx, p.inp.my); if (m > 0.1) { dx += p.inp.mx; dy += p.inp.my; n++; } });
+      const m = Math.hypot(dx, dy);
       const M = cargoMass(st, cart.load), two = pu.length >= 2;
-      const sp = (two ? T.cartSpeed2 : T.cartSpeed1) * Math.max(0.35, 1 - M * T.cartLoadPenalty * (two ? 0.7 : 1)) * (inAny(MAP.bumpy, cart.x, cart.y) ? 0.85 : 1);
-      let tx = m > 0.1 ? dx / m * sp : 0, ty = m > 0.1 ? dy / m * sp : 0;
-      if (onSlope(cart.x, cart.y)) ty += T.slopeG * (two ? T.slopeCart2 : T.slopeCart1) * (m > 0.1 ? 1 : 0.1);
+      const sp = (two ? T.cartSpeed2 : T.cartSpeed1) * Math.max(0.35, 1 - M * T.cartLoadPenalty * (two ? 0.7 : 1)) * (inAny(CUR.bumpy, cart.x, cart.y) ? 0.85 : 1);
+      let tx = 0, ty = 0;
+      if (m > 0.1) {
+        dx /= m; dy /= m;
+        const [nhx, nhy] = angMove(cart.hx, cart.hy, dx, dy, T.cartTurn, dt);
+        cart.hx = nhx; cart.hy = nhy;
+        tx = cart.hx * sp; ty = cart.hy * sp;
+      }
+      if (onSlope(cart.x, cart.y)) {
+        ty += T.slopeG * (two ? T.slopeCart2 : T.slopeCart1) * (m > 0.1 ? 1 : 0.1);
+        if (m > 0.1 && dy < -0.15) ty = Math.min(ty, cart.hy * sp * 0.7);
+      }
       if (onPlank(cart.x, cart.y)) ty += T.swayAmp * 0.6 * swayAt(st, cart.x);
-      cart.vx += clamp(tx - cart.vx, -500 * dt, 500 * dt); cart.vy += clamp(ty - cart.vy, -500 * dt, 500 * dt);
+      const tau = 0.03 + (T.cartInertia || 0) * 0.5, k = 1 - Math.exp(-dt / Math.max(0.008, tau));
+      cart.vx += (tx - cart.vx) * k; cart.vy += (ty - cart.vy) * k;
     } else { fric(cart, T.cartFric, dt); if (onSlope(cart.x, cart.y)) cart.vy += T.slopeG * 0.8 * dt; }
   }
   // 4. 移動＋碰撞
@@ -494,12 +613,15 @@ function step(st, dt) {
     const r = integrate(p, 14, dt); if (r.fell) playerJump(st, p);
   }
   if (cart.alive && !cart.belay) {
-    const r = integrate(cart, cart.r, dt);
+    const px = cart.x; cart.x += cart.vx * dt; cart.y += cart.vy * dt;
+    if (cart.pushers.length) cartAssist(cart, cart.r, CUR.solids, T, dt);
+    const imp = collideCart(cart, cart.r, CUR.solids, T, dt);
+    const r = { imp, fell: ledgeCheck(cart, px) };
     if (r.imp > 40) jolt(st, r.imp * 1.1, cart.pushers[0]);
     if (r.fell) { cart.pushers.forEach(i => { P[i].hold = null; }); cart.pushers = []; jolt(st, T.ledgeImp, -1); fx(st, { k: 'info', x: cart.x, y: cart.y, text: '推車摔下去了！' }); }
-    const sp = Math.hypot(cart.vx, cart.vy); if (sp > 8) { cart.hx = cart.vx / sp; cart.hy = cart.vy / sp; }
-    const pu = cart.pushers; pu.forEach((i, k) => { const p = P[i]; const off = pu.length > 1 ? (k ? 13 : -13) : 0; p.x = cart.x - cart.hx * 36 - cart.hy * off; p.y = cart.y - cart.hy * 36 + cart.hx * off; if (inR(MAP.chasm, p.x, p.y)) p.y = clamp(p.y, MAP.plank[0] + 8, MAP.plank[1] - 8); p.vx = cart.vx; p.vy = cart.vy; p.fx = cart.hx; p.fy = cart.hy; });
-    if (inAny(MAP.bumpy, cart.x, cart.y) && sp > 15) { cart.bumpT += dt; if (cart.bumpT > 0.22) { cart.bumpT = 0; jolt(st, sp * T.bumpJolt * (0.6 + 0.8 * rng(st)), pu[0]); } }
+    const sp = Math.hypot(cart.vx, cart.vy);
+    placePushers(st);
+    if (inAny(CUR.bumpy, cart.x, cart.y) && sp > 15) { cart.bumpT += dt; if (cart.bumpT > 0.22) { cart.bumpT = 0; jolt(st, sp * T.bumpJolt * (0.6 + 0.8 * rng(st)), cart.pushers[0]); } }
   }
   // 5. 兩人抬（機長）與擔架：兩個人之間保持距離
   const pair = (obj, holders, len, r) => {
@@ -517,9 +639,9 @@ function step(st, dt) {
       obj.vx = a.vx; obj.vy = a.vy; obj.ang = Math.atan2(dy, dx);
     }
     const tmp = { x: obj.x, y: obj.y, vx: obj.vx, vy: obj.vy };
-    const imp = collideSolids(tmp, r, MAP.solids); const sx = tmp.x - obj.x, sy = tmp.y - obj.y;
+    const imp = collideSolids(tmp, r, CUR.solids); const sx = tmp.x - obj.x, sy = tmp.y - obj.y;
     if (sx || sy) { obj.x = tmp.x; obj.y = tmp.y; hs.forEach(h => { h.x += sx; h.y += sy; }); }
-    const fell = px < MAP.ledgeX && obj.x >= MAP.ledgeX && obj.y < MAP.ledgeY1;
+    const fell = px < CUR.ledgeX && obj.x >= CUR.ledgeX && obj.y < CUR.ledgeY1;
     return { imp, fell };
   };
   for (const c of st.cargo) {
@@ -542,7 +664,7 @@ function step(st, dt) {
     if (c.st !== 'ground') continue;
     if (onSlope(c.x, c.y) && !c.hang) c.vy += T.slopeG * dt;
     if (!c.hang) fric(c, c.mu, dt); else { c.vx *= 0.96; c.vy *= 0.96; }
-    c.bounce = 0.3; const r = integrate(c, c.r, dt, c.hang ? [] : MAP.solids);
+    c.bounce = 0.3; const r = integrate(c, c.r, dt, c.hang ? [] : CUR.solids);
     if (r.imp > 0) hit(st, c, r.imp, c.lastBy);
     if (r.fell) { const tw = st.ropes.find(q => q.mode === 'tow' && q.tk === 'cargo' && q.id === c.id); hit(st, c, T.ledgeImp * (tw ? 0.6 : 1), c.lastBy); if (tw) { st.ropes = st.ropes.filter(q => q !== tw); fx(st, { k: 'info', x: c.x, y: c.y, text: '繩子鬆脫' }); } }
   }
@@ -566,7 +688,7 @@ function step(st, dt) {
       r.tension = tension;
       if (tension > T.ropeSnap) { st.ropes.splice(st.ropes.indexOf(r), 1); fx(st, { k: 'snap', x: (p.x + tg.x) / 2, y: (p.y + tg.y) / 2 }); continue; }
       if (r.tk === 'cargo' && inB(tg.x, tg.y) && inB(p.x, p.y)) { st.ropes.splice(st.ropes.indexOf(r), 1); fx(st, { k: 'info', x: tg.x, y: tg.y, text: '繩子收起' }); }
-      if (r.tk === 'cargo' && inAny(MAP.bumpy, tg.x, tg.y)) { const s = Math.hypot(tg.vx, tg.vy); r.bt = (r.bt || 0) + dt; if (r.bt > 0.3 && s > 20) { r.bt = 0; hit(st, tg, s * T.bumpJolt * (0.9 + 0.6 * rng(st)), r.p); } }
+      if (r.tk === 'cargo' && inAny(CUR.bumpy, tg.x, tg.y)) { const s = Math.hypot(tg.vx, tg.vy); r.bt = (r.bt || 0) + dt; if (r.bt > 0.3 && s > 20) { r.bt = 0; hit(st, tg, s * T.bumpJolt * (0.9 + 0.6 * rng(st)), r.p); } }
     } else if (r.mode === 'tether') {
       const q = P[r.id]; if (!q || !q.active) { st.ropes.splice(st.ropes.indexOf(r), 1); continue; }
       let dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
@@ -585,13 +707,13 @@ function step(st, dt) {
       }
       r.was = pay;
       r.h += r.v * dt;
-      tg.x = MAP.ledgeX + 32; tg.y = r.y; tg.vx = tg.vy = 0;
+      tg.x = CUR.ledgeX + 32; tg.y = r.y; tg.vx = tg.vy = 0;
       if (r.h >= T.belayHeight) {
         const v = r.v; st.ropes.splice(st.ropes.indexOf(r), 1); if (p.anchor) p.anchor = null;
-        if (r.tk === 'cart') { cart.belay = false; cart.x = MAP.ledgeX + 40; cart.y = r.y; jolt(st, v, r.p); }
-        else { tg.st = 'ground'; tg.x = MAP.ledgeX + 40; hit(st, tg, v, r.free ? -1 : r.p); }
+        if (r.tk === 'cart') { cart.belay = false; cart.x = CUR.ledgeX + 40; cart.y = r.y; jolt(st, v, r.p); }
+        else { tg.st = 'ground'; tg.x = CUR.ledgeX + 40; hit(st, tg, v, r.free ? -1 : r.p); }
         if (v < T.impactSafe && !r.free) p.st.saves++;
-        fx(st, { k: 'land', x: MAP.ledgeX + 40, y: r.y, v: Math.round(v), soft: v < T.impactSafe });
+        fx(st, { k: 'land', x: CUR.ledgeX + 40, y: r.y, v: Math.round(v), soft: v < T.impactSafe });
       }
     }
   }
@@ -628,12 +750,12 @@ function step(st, dt) {
   }
   // 11. 雨（雨林）與火把
   for (const c of st.cargo) {
-    if (c.st === 'lost' || !c.water || !inAny(MAP.rain, c.x, c.y)) continue;
+    if (c.st === 'lost' || !c.water || !inAny(CUR.rain, c.x, c.y)) continue;
     let ex = 1;
     if (c.covered || c.st === 'back') ex = 0; else if (c.st === 'bag') ex = T.bagRain; else if (c.st === 'cart' && cart.covered) ex = 0; else if (c.st === 'stretcher' && S && S.covered) ex = 0;
     const d = T.rainDmg * c.water * ex * dt; if (d > 0) { c.hp = Math.max(0, c.hp - d); c.wet += d; st.stats.rainDmg += d; c.wetT = (c.wetT || 0) + dt; if (c.wetT > 0.6) { c.wetT = 0; fx(st, { k: 'wet', id: c.id, x: c.x, y: c.y }); } }
   }
-  for (const it of st.items) if (it.kind === 'torch' && it.lit && it.st !== 'used') { it.burn -= dt; if (inAny(MAP.rain, it.x, it.y)) { it.lit = false; fx(st, { k: 'info', x: it.x, y: it.y, text: '嘶…火把被雨淋熄了' }); } else if (it.burn <= 0) { it.lit = false; fx(st, { k: 'info', x: it.x, y: it.y, text: '火把燒完了' }); } }
+  for (const it of st.items) if (it.kind === 'torch' && it.lit && it.st !== 'used') { it.burn -= dt; if (inAny(CUR.rain, it.x, it.y)) { it.lit = false; fx(st, { k: 'info', x: it.x, y: it.y, text: '嘶…火把被雨淋熄了' }); } else if (it.burn <= 0) { it.lit = false; fx(st, { k: 'info', x: it.x, y: it.y, text: '火把燒完了' }); } }
   // 12. 山豬
   const torches = st.items.filter(i => i.kind === 'torch' && i.lit && i.st === 'held');
   for (const m of st.mons) {
@@ -649,18 +771,18 @@ function step(st, dt) {
     else if (m.scared > 0 || fire) { const src = fire || alive.sort((a, b) => dist(a, m) - dist(b, m))[0]; const d = Math.max(1, dist(src, m)); tx = (m.x - src.x) / d * T.monSpeed * 1.4; ty = (m.y - src.y) / d * T.monSpeed * 1.4; if (fire) m.scared = Math.max(m.scared, 0.4); }
     else { const d = Math.max(1, dist(tg, m)); tx = (tg.x - m.x) / d * T.monSpeed; ty = (tg.y - m.y) / d * T.monSpeed; }
     if (m.stun <= 0) { m.vx += clamp(tx - m.vx, -300 * dt, 300 * dt); m.vy += clamp(ty - m.vy, -300 * dt, 300 * dt); }
-    m.x += m.vx * dt; m.y += m.vy * dt; collideSolids(m, m.r, MAP.monSolids);
+    m.x += m.vx * dt; m.y += m.vy * dt; collideSolids(m, m.r, CUR.monSolids);
     if (m.cd > 0 || m.scared > 0 || m.stun > 0) continue;
     for (const p of alive) if (dist(p, m) < 30 && !(p.hold && p.hold.k === 'item' && heldItem(st, p) && heldItem(st, p).kind === 'torch' && heldItem(st, p).lit)) { monHit(st, m, p); m.cd = 1.4; break; }
     if (m.cd > 0) continue;
     for (const c of st.cargo) if (c.st === 'ground' && !c.hang && Math.hypot(c.x - m.x, c.y - m.y) < c.r + m.r + 2) { hit(st, c, T.monHitImp * 0.8, -1); const d = Math.max(1, Math.hypot(c.x - m.x, c.y - m.y)); c.vx += (c.x - m.x) / d * 120; c.vy += (c.y - m.y) / d * 120; m.cd = 1.4; break; }
     if (m.cd <= 0 && cart.alive && Math.hypot(cart.x - m.x, cart.y - m.y) < cart.r + m.r + 2) { jolt(st, T.monHitImp * 0.8, -1); m.cd = 1.4; }
   }
-  st.mons = st.mons.filter(m => !(m.mode === 'gone' && (m.x < -200 || m.x > MAP.W + 200 || m.y < -200 || m.y > MAP.H + 200 || Math.hypot(m.vx, m.vy) < 1)));
+  st.mons = st.mons.filter(m => !(m.mode === 'gone' && (m.x < -200 || m.x > CUR.W + 200 || m.y < -200 || m.y > CUR.H + 200 || Math.hypot(m.vx, m.vy) < 1)));
   // 13. 開場：集合＋確認清單
   if (st.phase === 'opening') {
     const act = P.filter(p => p.active);
-    if (!st.manifest && act.every(p => Math.hypot(p.x - MAP.rally[0], p.y - MAP.rally[1]) < 170)) { st.manifest = true; fx(st, { k: 'manifest' }); }
+    if (!st.manifest && act.every(p => Math.hypot(p.x - CUR.rally[0], p.y - CUR.rally[1]) < 170)) { st.manifest = true; fx(st, { k: 'manifest' }); }
     if (st.manifest && act.every(p => p.ok)) { st.phase = 'play'; fx(st, { k: 'go' }); }
     return;
   }
@@ -705,7 +827,17 @@ function placeItems(st) {
   st.mons = [newMon(st, 1980, 330, 'sleep'), newMon(st, 3500, 690, 'sleep')];
 }
 const _newGame = newGame;
-function newGame2(o) { const st = _newGame(o); delete st.mon; placeItems(st); return st; }
+function newGame2(o) {
+  o = o || {};
+  const st = _newGame(o); delete st.mon;
+  st.map = o.tutorial ? TUT_MAP : MAP; st.tutorial = !!o.tutorial; useMap(st);
+  if (o.tutorial) {
+    st.items = []; st.mons = [];
+    st.cargo.forEach(c => { c.x = -200; c.y = -200; c.st = 'ground'; c.holders = []; c.covered = false; });
+    st.cart.x = 760; st.cart.y = 450; st.cart.vx = st.cart.vy = 0; st.cart.load = []; st.cart.pushers = [];
+  } else placeItems(st);
+  return st;
+}
 
-return { MAP, T_DEFAULT, TUNE, CARGO, BTN, newGame: newGame2, step, setInput, contexts, endNow, inChasm, onPlank, inB, inR, inAny, cargoById, recipe };
+return { MAP, TUT_MAP, T_DEFAULT, TUNE, CARGO, BTN, newGame: newGame2, step, setInput, contexts, endNow, inChasm, onPlank, inB, inR, inAny, cargoById, recipe, useMap };
 });

@@ -190,4 +190,49 @@ function belay(T, featherV, tk, relAt) {
 { const r = B.run(CG, { players: [{ name: '甲' }, { name: '乙' }], local: true, rope: true, tarp: true, seed: 11 }, {}, 500); const st = r.st;
   console.log('有山豬的腳本局：' + st.phase + '，' + (st.result ? st.result.time + ' 秒、貨況 ' + st.result.cond + '%、獎項 ' + st.result.awards.map(a => a.t).join('／') : '')); ok(st.phase === 'end', '有山豬的整局應該也能結束（結算）'); }
 
+// 13. 推車街機手感：轉向跟著輸入、從哪邊抓都會到把手後、兩人輸入平均、單人滿載能過雨林／樹根／斜坡不卡住
+{ const T = CG.T_DEFAULT; ok(T.cartTurn > 0 && T.cartInertia >= 0 && T.cartSlide > 0 && T.cartCorner > 0, '應該有轉向／慣性／滑開／轉角輔助的預設值');
+  ok(CG.TUNE.some(r => r[0] === 'cartTurn') && CG.TUNE.some(r => r[0] === 'cartInertia') && CG.TUNE.some(r => r[0] === 'cartSlide') && CG.TUNE.some(r => r[0] === 'cartCorner'), '調整面板應該有推車轉向、慣性、滑開、轉角輔助');
+  const st = game(); isolate(st); const cart = st.cart, p = st.players[0]; put(cart, 2400, 500); cart.hx = 1; cart.hy = 0; put(p, 2445, 500);
+  const e = CG.contexts(st, 0).e; ok(e && e.k === 'push', '在推車前面應該也能抓'); press(st, 0, 1);
+  ok(p.hold && p.hold.k === 'cart', '沒抓到推車'); ok(p.x < cart.x - 20, '從前面抓應該被放到把手後面 x=' + p.x.toFixed(0) + ' cart=' + cart.x);
+  CG.setInput(st, 0, { mx: 0, my: -1, b: 0 }); run(st, 0.25);
+  ok(cart.hy < -0.5, '車頭應該跟著輸入往上轉 hy=' + cart.hy.toFixed(2));
+}
+{ const st = game(); isolate(st); const cart = st.cart; put(cart, 3300, 500);
+  ['fuel', 'medkit', 'pilot'].forEach(id => { C(st, id).st = 'cart'; cart.load.push(id); });
+  put(st.players[0], 3264, 486); put(st.players[1], 3264, 514); press(st, 0, 1); press(st, 1, 1);
+  ok(cart.pushers.length === 2, '兩人應該都抓住推車');
+  CG.setInput(st, 0, { mx: 1, my: 0, b: 0 }); CG.setInput(st, 1, { mx: 0, my: 1, b: 0 }); run(st, 0.4);
+  ok(cart.hx > 0.3 && cart.hy > 0.3, '兩人一右一上，車頭應該朝右上 hx=' + cart.hx.toFixed(2) + ' hy=' + cart.hy.toFixed(2));
+}
+{ function drive(st, waypoints, timeout) {
+    const cart = st.cart, dt = 1 / 60; let wi = 0, stuck = 0, stuckT = 0, t0 = st.t, last = [cart.x, cart.y];
+    for (let i = 0; i < (timeout || 80) * 60; i++) {
+      if (wi >= waypoints.length) break;
+      const w = waypoints[wi], dx = w[0] - cart.x, dy = w[1] - cart.y, d = Math.hypot(dx, dy);
+      if (d < 30) { wi++; stuckT = 0; last = [cart.x, cart.y]; continue; }
+      CG.setInput(st, 0, { mx: dx / d, my: dy / d, b: 0 }); CG.step(st, dt);
+      const moved = Math.hypot(cart.x - last[0], cart.y - last[1]); last = [cart.x, cart.y];
+      if (moved < 8 * dt) { stuckT++; if (stuckT === 18) stuck++; } else stuckT = 0;
+    }
+    CG.setInput(st, 0, { mx: 0, my: 0, b: 0 });
+    return { time: +(st.t - t0).toFixed(2), arrived: wi >= waypoints.length, stuck, x: cart.x, y: cart.y };
+  }
+  function loaded(x, y) {
+    const st = game(); const cart = st.cart; put(cart, x, y); cart.hx = 1; cart.hy = 0;
+    ['fuel', 'medkit', 'pilot'].forEach(id => { C(st, id).st = 'cart'; cart.load.push(id); });
+    put(st.players[0], x - 40, y); press(st, 0, 1); return st;
+  }
+  const weave = [[700, 500], [900, 620], [1000, 640], [1080, 400], [1180, 360], [1250, 500], [1500, 500], [1760, 500]];
+  const r = drive(loaded(520, 500), weave, 90);
+  // 改手前：weave 90 秒仍卡住（stuck 1，到不了，停在樹旁 908,639）；straight 同樣 90 秒卡在斜坡南牆 1499,728
+  console.log('單人滿載推車穿過雨林／樹根／斜坡：' + r.time + ' 秒，到達 ' + r.arrived + '，卡住 ' + r.stuck + ' 次（改手前：90 秒內沒到達、卡住 1 次）');
+  ok(r.arrived, '單人滿載應該能穿過雨林、樹根地和斜坡 r=' + JSON.stringify({ time: r.time, stuck: r.stuck, x: r.x | 0, y: r.y | 0 }));
+  ok(r.stuck === 0, '途中不應該卡住 stuck=' + r.stuck);
+  ok(r.time < 70, '不該比改手前的超時還慢 t=' + r.time);
+  const around = drive(loaded(800, 622), [[1100, 640], [1300, 500], [1760, 500]], 90);
+  ok(around.arrived && around.stuck === 0, '對著樹推再繞過去應該滑開 around=' + JSON.stringify({ time: around.time, stuck: around.stuck, x: around.x | 0 }));
+}
+
 console.log('\n規則測試：' + pass + ' 通過，' + fail + ' 失敗'); process.exit(fail ? 1 : 0);
